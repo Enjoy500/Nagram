@@ -2,7 +2,9 @@ package tw.nekomimi.nekogram.helpers;
 
 import android.app.Activity;
 import android.content.Context;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.widget.EditText;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
@@ -13,6 +15,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ChatActivity;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 
 /**
@@ -31,12 +34,18 @@ public class ReportAssistant {
     private static final int MAX_IDS = 1000;
     private static final int PAGE_SIZE = 100;
     private static final int BATCH_SIZE = 50;
-    private static final long BATCH_DELAY_MS = 1500;
 
-    private static final String COMMENT =
-        "Extortion: this channel/group is blackmailing me and sharing my photo " +
-        "without my consent in many messages. Please remove the content and " +
-        "the whole channel/group.";
+    private static final String[] COMMENT_TEMPLATES = {
+        "Extortion: this channel/group is blackmailing me and sharing my photo without my consent in many messages. Please remove the content and the whole channel/group.",
+        "My photo is being shared here without my consent and I am being blackmailed with it. This is a serious privacy violation. Please delete these messages and the whole channel/group.",
+        "Personal data and harassment: my private photo is published here without permission as part of extortion against me. Please take down this channel/group urgently."
+    };
+    private static final String[] COMMENT_TEMPLATE_NAMES = {
+        "قالب الابتزاز المباشر",
+        "قالب الخصوصية والصورة بدون رضا",
+        "قالب البيانات الشخصية والمضايقة",
+        "بدون تعليق (إذا سمح تيلجرام)"
+    };
 
     public static void start(ChatActivity fragment) {
         if (fragment == null) {
@@ -79,6 +88,9 @@ public class ReportAssistant {
         private boolean cancelled;
         private AlertDialog progressDialog;
 
+        private final ArrayList<Integer> selectedIds = new ArrayList<>();
+        private String chosenComment = COMMENT_TEMPLATES[0];
+        private boolean skipComment;
         private byte[] chosenOption;
         private int nextBatchIndex;
         private int reportedCount;
@@ -179,8 +191,7 @@ public class ReportAssistant {
                 if (error != null) {
                     int wait = parseFloodWait(error.text);
                     if (wait > 0) {
-                        updateProgress("تيلجرام طلب الانتظار " + wait + " ثانية… بيكمل الفحص من نفسه.");
-                        AndroidUtilities.runOnUIThread(() -> scanPage(offsetId), wait * 1000L);
+                        floodCountdown(wait, () -> scanPage(offsetId));
                         return;
                     }
                     dismissProgress();
@@ -227,19 +238,86 @@ public class ReportAssistant {
                 showInfo(activity, "فحصت " + scannedMessages + " رسالة وما لقيت رسائل وسائط. إذا الصورة منشورة كرسالة نصية أو ملصق، بلّغ عنها يدوياً بالضغط عليها.");
                 return;
             }
+            CharSequence[] modes = new CharSequence[]{
+                "كل رسائل الوسائط (" + mediaIds.size() + ")",
+                "آخر 100 رسالة وسائط",
+                "عدد محدد من الأحدث…",
+                "عينة عشوائية بعدد محدد…"
+            };
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+            builder.setTitle("لقيت " + mediaIds.size() + " رسالة وسائط — اختر وش تبلّغ عنه");
+            builder.setItems(modes, (dialog, which) -> {
+                if (which == 0) {
+                    selectIds(mediaIds.size(), false);
+                } else if (which == 1) {
+                    selectIds(Math.min(100, mediaIds.size()), false);
+                } else if (which == 2) {
+                    askCount(false);
+                } else {
+                    askCount(true);
+                }
+            });
+            builder.setNeutralButton("نسخ إيميل التصعيد", (dialog, which) -> copyEmail());
+            builder.setNegativeButton("إلغاء", null);
+            builder.create().show();
+        }
+
+        private void askCount(boolean random) {
+            EditText input = new EditText(activity);
+            input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            input.setHint("مثال: 100");
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+            builder.setTitle(random ? "كم رسالة عشوائية؟" : "كم رسالة من الأحدث؟");
+            builder.setMessage("المتاح " + mediaIds.size() + " رسالة وسائط.");
+            builder.setView(input);
+            builder.setPositiveButton("التالي", (dialog, which) -> {
+                int count;
+                try {
+                    count = Integer.parseInt(input.getText().toString().trim());
+                } catch (Exception e) {
+                    count = 0;
+                }
+                if (count <= 0) {
+                    showInfo(activity, "اكتب رقماً أكبر من صفر.");
+                    return;
+                }
+                selectIds(Math.min(count, mediaIds.size()), random);
+            });
+            builder.setNegativeButton("إلغاء", null);
+            builder.create().show();
+        }
+
+        private void selectIds(int count, boolean random) {
+            selectedIds.clear();
+            if (random) {
+                ArrayList<Integer> shuffled = new ArrayList<>(mediaIds);
+                Collections.shuffle(shuffled);
+                selectedIds.addAll(shuffled.subList(0, count));
+            } else {
+                // mediaIds are collected newest-first, so the first entries are the latest.
+                selectedIds.addAll(mediaIds.subList(0, count));
+            }
+            showPreview(random);
+        }
+
+        private void showPreview(boolean random) {
+            int requests = (selectedIds.size() + BATCH_SIZE - 1) / BATCH_SIZE;
             StringBuilder preview = new StringBuilder();
-            preview.append("لقيت ").append(mediaIds.size()).append(" رسالة وسائط من أصل ")
-                .append(scannedMessages).append(" رسالة مفحوصة.\n\n");
-            int samples = Math.min(3, mediaIds.size());
+            preview.append("بينرسل بلاغ رسمي عن ").append(selectedIds.size())
+                .append(random ? " رسالة مختارة عشوائياً" : " رسالة من الأحدث")
+                .append("، على ").append(requests).append(" طلب بلاغ (كل طلب حتى ")
+                .append(BATCH_SIZE).append(" رسالة).\n\n");
+            preview.append("كل رسالة تنبلّغ مرة وحدة بس عشان ما تضيع البلاغات، وبتختار سبب البلاغ من قائمة تيلجرام الرسمية. ");
+            preview.append("الدفعات تنرسل ورا بعض بدون انتظار من عندنا؛ التوقف الوحيد إذا تيلجرام نفسه فرض فترة انتظار، وبعدها يكمل من نفسه.\n\n");
+            int samples = Math.min(3, selectedIds.size());
             for (int i = 0; i < samples; i++) {
-                String link = messageLink(mediaIds.get(i));
+                String link = messageLink(selectedIds.get(i));
                 if (link != null) {
                     preview.append(link).append("\n");
                 }
             }
-            preview.append("\nبيُرسل بلاغ رسمي عن كل رسالة على دفعات، وبتختار تصنيف البلاغ مرة وحدة من خيارات تيلجرام الرسمية.");
             AlertDialog.Builder builder = new AlertDialog.Builder(activity);
-            builder.setTitle("مساعد البلاغ");
+            builder.setTitle("معاينة قبل الإرسال");
             builder.setMessage(preview.toString());
             builder.setPositiveButton("إرسال البلاغات", (dialog, which) -> {
                 cancelled = false;
@@ -250,18 +328,50 @@ public class ReportAssistant {
                 showProgress("جاري إرسال البلاغات…");
                 sendNextBatch(new byte[0], "");
             });
-            builder.setNeutralButton("نسخ إيميل التصعيد", (dialog, which) -> copyEmail());
-            builder.setNegativeButton("إلغاء", null);
+            builder.setNeutralButton("قالب التعليق", (dialog, which) -> pickCommentTemplate(random));
+            builder.setNegativeButton("رجوع", (dialog, which) -> confirmReport());
+            builder.create().show();
+        }
+
+        private void pickCommentTemplate(boolean random) {
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+            builder.setTitle("اختر قالب التعليق (الكليشة)");
+            builder.setItems(COMMENT_TEMPLATE_NAMES, (dialog, which) -> {
+                if (which == COMMENT_TEMPLATES.length) {
+                    skipComment = true;
+                    showPreview(random);
+                    return;
+                }
+                skipComment = false;
+                editCommentTemplate(COMMENT_TEMPLATES[which], random);
+            });
+            builder.setNegativeButton("رجوع", (dialog, which) -> showPreview(random));
+            builder.create().show();
+        }
+
+        private void editCommentTemplate(String template, boolean random) {
+            EditText input = new EditText(activity);
+            input.setText(template);
+            input.setSelection(template.length());
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+            builder.setTitle("عدّل التعليق إذا تبغى");
+            builder.setView(input);
+            builder.setPositiveButton("اعتماد", (dialog, which) -> {
+                String text = input.getText().toString().trim();
+                chosenComment = text.isEmpty() ? template : text;
+                showPreview(random);
+            });
+            builder.setNegativeButton("رجوع", (dialog, which) -> pickCommentTemplate(random));
             builder.create().show();
         }
 
         private ArrayList<Integer> currentBatch() {
             int from = nextBatchIndex * BATCH_SIZE;
-            int to = Math.min(from + BATCH_SIZE, mediaIds.size());
+            int to = Math.min(from + BATCH_SIZE, selectedIds.size());
             if (from >= to) {
                 return null;
             }
-            return new ArrayList<>(mediaIds.subList(from, to));
+            return new ArrayList<>(selectedIds.subList(from, to));
         }
 
         private void sendNextBatch(byte[] option, String comment) {
@@ -287,14 +397,13 @@ public class ReportAssistant {
                 if (error != null) {
                     int wait = parseFloodWait(error.text);
                     if (wait > 0) {
-                        updateProgress("تيلجرام طلب الانتظار " + wait + " ثانية… بتكمل البلاغات من نفسها. أُرسل حتى الآن عن " + reportedCount + " رسالة.");
-                        AndroidUtilities.runOnUIThread(() -> sendNextBatch(option, comment), wait * 1000L);
+                        floodCountdown(wait, () -> sendNextBatch(option, comment));
                         return;
                     }
                     failedBatches++;
                     nextBatchIndex++;
                     updateProgress("دفعة فشلت (" + error.text + ")، أكمل الباقي…");
-                    AndroidUtilities.runOnUIThread(() -> sendNextBatch(chosenOption, COMMENT), BATCH_DELAY_MS);
+                    sendNextBatch(chosenOption, effectiveComment());
                     return;
                 }
                 if (response instanceof TLRPC.TL_reportResultChooseOption) {
@@ -303,19 +412,23 @@ public class ReportAssistant {
                 } else if (response instanceof TLRPC.TL_reportResultAddComment) {
                     TLRPC.TL_reportResultAddComment addComment = (TLRPC.TL_reportResultAddComment) response;
                     chosenOption = addComment.option;
-                    sendNextBatch(chosenOption, COMMENT);
+                    if (skipComment && !addComment.optional) {
+                        // Telegram requires a comment here, so the chosen template fills it.
+                        skipComment = false;
+                    }
+                    sendNextBatch(chosenOption, effectiveComment());
                 } else if (response instanceof TLRPC.TL_reportResultReported) {
                     if (chosenOption == null) {
                         chosenOption = option;
                     }
                     reportedCount += batch.size();
                     nextBatchIndex++;
-                    updateProgress("أُرسل بلاغ عن " + reportedCount + " من " + mediaIds.size() + " رسالة…");
-                    AndroidUtilities.runOnUIThread(() -> sendNextBatch(chosenOption, COMMENT), BATCH_DELAY_MS);
+                    updateProgress("أُرسل بلاغ عن " + reportedCount + " من " + selectedIds.size() + " رسالة…");
+                    sendNextBatch(chosenOption, effectiveComment());
                 } else {
                     failedBatches++;
                     nextBatchIndex++;
-                    AndroidUtilities.runOnUIThread(() -> sendNextBatch(chosenOption, COMMENT), BATCH_DELAY_MS);
+                    sendNextBatch(chosenOption, effectiveComment());
                 }
             }));
         }
@@ -337,7 +450,7 @@ public class ReportAssistant {
                 chosenOption = picked.option;
                 cancelled = false;
                 showProgress("جاري إرسال البلاغات… أُرسل حتى الآن عن " + reportedCount + " رسالة.");
-                sendNextBatch(chosenOption, COMMENT);
+                sendNextBatch(chosenOption, effectiveComment());
             });
             builder.setNegativeButton("إيقاف", (dialog, which) -> cancelled = true);
             builder.create().show();
@@ -400,6 +513,23 @@ public class ReportAssistant {
             showInfo(activity, copied
                 ? "انسخ إيميل التصعيد. الصقه في تطبيق الإيميل وأرسله إلى abuse@telegram.org."
                 : "ما قدرت أنسخ تلقائياً. جرّب مرة ثانية.");
+        }
+
+        private String effectiveComment() {
+            return skipComment ? "" : chosenComment;
+        }
+
+        private void floodCountdown(int secondsLeft, Runnable resume) {
+            if (cancelled) {
+                finishCancelled();
+                return;
+            }
+            if (secondsLeft <= 0) {
+                resume.run();
+                return;
+            }
+            updateProgress("تيلجرام فرض انتظاراً إجبارياً: باقي " + secondsLeft + " ثانية ويكمل من نفسه. أُرسل حتى الآن عن " + reportedCount + " رسالة.");
+            AndroidUtilities.runOnUIThread(() -> floodCountdown(secondsLeft - 1, resume), 1000);
         }
 
         private int parseFloodWait(String errorText) {
