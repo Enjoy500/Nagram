@@ -95,6 +95,35 @@ keystorePwd = keystorePwd ?: System.getenv("KEYSTORE_PASS")
 alias = alias ?: System.getenv("ALIAS_NAME")
 pwd = pwd ?: System.getenv("ALIAS_PASS")
 
+// SaudiGram: signing keystore is stored encrypted (AES-256-CBC, key = SHA-256 of
+// TELEGRAM_APP_HASH from the LOCAL_PROPERTIES secret) so it can live in this
+// public repo without exposing the private key.
+def saudigramStoreFile = project.file("release.keystore")
+def saudigramStoreType = null
+if (keystorePwd == null && properties != null) {
+    def saudigramApiHash = properties.getProperty("TELEGRAM_APP_HASH")
+    def saudigramEncFile = project.file("saudigram-signing.enc")
+    if (saudigramApiHash != null && saudigramEncFile.exists()) {
+        def saudigramKey = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(saudigramApiHash.trim().getBytes("UTF-8"))
+        def saudigramRaw = Base64.decoder.decode(saudigramEncFile.text.trim())
+        def saudigramIv = java.util.Arrays.copyOfRange(saudigramRaw, 0, 16)
+        def saudigramCipherBytes = java.util.Arrays.copyOfRange(saudigramRaw, 16, saudigramRaw.length)
+        def saudigramCipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        saudigramCipher.init(javax.crypto.Cipher.DECRYPT_MODE,
+                new javax.crypto.spec.SecretKeySpec(saudigramKey, "AES"),
+                new javax.crypto.spec.IvParameterSpec(saudigramIv))
+        def saudigramPlain = new String(saudigramCipher.doFinal(saudigramCipherBytes), "UTF-8")
+        def saudigramParts = saudigramPlain.split("\n")
+        keystorePwd = saudigramParts[0].trim()
+        pwd = keystorePwd
+        alias = "saudigram"
+        saudigramStoreFile = project.file("saudigram.keystore")
+        saudigramStoreFile.bytes = Base64.decoder.decode(saudigramParts[1].trim())
+        saudigramStoreType = "PKCS12"
+    }
+}
+
 def sentry_upload = sentry_token != null && !sentry_token.isEmpty()
 
 def targetTask = ""
@@ -239,7 +268,10 @@ android {
 
     signingConfigs {
         release {
-            storeFile project.file("release.keystore")
+            storeFile saudigramStoreFile
+            if (saudigramStoreType != null) {
+                storeType saudigramStoreType
+            }
             storePassword keystorePwd
             keyAlias alias
             keyPassword pwd
