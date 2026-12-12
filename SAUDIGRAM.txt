@@ -1,3 +1,4 @@
 SaudiGram
 Personal Telegram client fork based on Nagram (GPLv3).
 Package: com.saudigram.app
+Build: 1
