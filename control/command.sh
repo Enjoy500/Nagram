@@ -13,3 +13,4 @@ pgrep -f wireproxy || (nohup ./wireproxy -c wgcf-profile.conf > wireproxy.log 2>
 sleep 5
 curl -s --max-time 15 --socks5-hostname 127.0.0.1:1080 https://ipinfo.io/ip; echo
 PYTHONPATH=$PWD/telegram-live-streamer/pylibs python3 -m yt_dlp --js-runtimes node --proxy socks5://127.0.0.1:1080 -s "https://www.youtube.com/watch?v=TeHbyirsIRc" && echo TEST_OK
+# retry2
