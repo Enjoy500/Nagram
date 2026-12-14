@@ -1,6 +1,6 @@
 cd ~/gimajiw
-curl -fsL -o /tmp/feat2.tar.gz 'https://muse.ai/files/1538404852686696/29824551270515978/aro66crhp87jud9o2qmgm6f1/gimajiw-seamless.tar.gz' || exit 91
-tar -xzf /tmp/feat2.tar.gz || exit 92
+curl -fsL -o /tmp/feat3.tar.gz 'https://muse.ai/files/1538404852686696/1522090529785479/nfluyhn2gvu5h8h5dstv6y75/gimajiw-multicast.tar.gz' || exit 91
+tar -xzf /tmp/feat3.tar.gz || exit 92
 python3 - <<'PY'
 import pathlib,re
 p=pathlib.Path("telegram-live-streamer/streamer.py"); s=p.read_text()
@@ -12,6 +12,6 @@ if "cookiefile" not in s:
     s=s.replace('"quiet": True,', '"quiet": True,\n        "cookiefile": "/home/master/gimajiw/cookies.txt",\n        "js_runtimes": {"node": {}},')
 p.write_text(s)
 PY
-pkill -9 -f run-streamer.sh; pkill -9 -f streamer.py; pkill -9 -f ffmpeg
+pkill -9 -f run-bot.sh; pkill -9 -f runner.js; pkill -9 -f run-streamer.sh; pkill -9 -f streamer.py; pkill -9 -f ffmpeg
 bash watchdog.sh >/dev/null 2>&1 || true
 exit 0
