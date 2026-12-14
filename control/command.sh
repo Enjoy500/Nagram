@@ -1,10 +1,7 @@
 cd ~/gimajiw
-python3 - <<'PY'
-import json,sys
-try:
-    d=json.load(open("telegram-group-bot/local-bot/data/bot-state__stream-status.json"))
-    print({k:d.get(k) for k in d if k not in ("key","url")})
-    sys.exit(0 if d.get("current") else 71)
-except Exception as e:
-    print(e); sys.exit(72)
-PY
+tail -30 streamer.log > /tmp/report.txt
+echo ---ENCODER--- >> /tmp/report.txt
+tail -10 telegram-live-streamer/encoder.log >> /tmp/report.txt 2>/dev/null
+source bot.env
+curl -s "https://api.telegram.org/bot$BOT_TOKEN/sendMessage" --data-urlencode "chat_id=5909856243" --data-urlencode "text@/tmp/report.txt" > /dev/null
+exit 0
