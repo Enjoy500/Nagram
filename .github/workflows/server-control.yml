@@ -1,0 +1,16 @@
+name: server-control
+on:
+  push:
+    paths: ['control/command.sh']
+  workflow_dispatch:
+jobs:
+  ssh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run command on Cloudways server
+        env:
+          SSHPASS: ${{ secrets.SERVER_PASSWORD }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+          sshpass -e ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 master_rcykawjuee@188.166.114.58 'bash -s' < control/command.sh
