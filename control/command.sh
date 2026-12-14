@@ -1,10 +1,12 @@
-cd ~/gimajiw
+cd ~/gimajiw/telegram-live-streamer
+export PYTHONPATH=$PWD/pylibs
 python3 - <<'PY'
-import json,pathlib
-for f in ["telegram-live-streamer/streamer-state.json","telegram-group-bot/local-bot/data/bot-state__stream-status.json"]:
-    try:
-        d=json.load(open(f)); print(f, {k:d.get(k) for k in ("running","category","quality","current","queue_len") if k in d})
-    except Exception as e: print(f,"ERR",e)
+import json,sys
+st=json.load(open("streamer-state.json"))
+print(st)
+if not st.get("running"): sys.exit(51)
+from queue_builder import build_queue
+q=build_queue(st.get("category","وثائقيات قصيرة"))
+print("queue",len(q))
+sys.exit(0 if q else 52)
 PY
-tail -20 streamer.log | grep -oiE "error[^ ]*|sign in|format|queue[^ ]*|download[^ ]*" | sort | uniq -c | head
-exit 0
