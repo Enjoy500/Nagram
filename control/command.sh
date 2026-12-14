@@ -1,12 +1,10 @@
-cd ~/gimajiw/telegram-live-streamer
-export PYTHONPATH=$PWD/pylibs
-python3 - <<'PY'
-import json,sys
-st=json.load(open("streamer-state.json"))
-print(st)
-if not st.get("running"): sys.exit(51)
-from queue_builder import build_queue
-q=build_queue(st.get("category","وثائقيات قصيرة"))
-print("queue",len(q))
-sys.exit(0 if q else 52)
-PY
+cd ~/gimajiw
+pkill -f streamer.py; pkill -f ffmpeg
+bash watchdog.sh >/dev/null 2>&1 || true
+for i in $(seq 1 18); do
+  if pgrep -f ffmpeg >/dev/null && [ "$(ls telegram-live-streamer/cache/ 2>/dev/null | wc -l)" -gt 0 ]; then exit 0; fi
+  sleep 5
+done
+pgrep -f streamer.py >/dev/null || exit 61
+pgrep -f ffmpeg >/dev/null || exit 62
+exit 63
